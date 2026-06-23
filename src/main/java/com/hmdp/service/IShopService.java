@@ -17,4 +17,5 @@ public interface IShopService extends IService<Shop> {
     Result queryById(Long id);
 
     Result update(Shop shop);
+    Result queryShopByGeo(Long typeId,Double x,Double y,Integer radius);
 }

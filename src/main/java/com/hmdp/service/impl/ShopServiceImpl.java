@@ -9,15 +9,18 @@ import com.hmdp.mapper.ShopMapper;
 import com.hmdp.service.IShopService;
 import com.hmdp.utils.RedisData;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
+import org.springframework.data.geo.*;
+import org.springframework.data.redis.connection.RedisGeoCommands;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.stereotype.Service;
 
 import javax.annotation.Resource;
 import java.time.LocalDateTime;
-import java.util.Collections;
+import java.util.*;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.stream.Collectors;
 
 import static com.hmdp.utils.RedisConstants.*;
 
@@ -223,23 +226,81 @@ public class ShopServiceImpl extends ServiceImpl<ShopMapper, Shop> implements IS
             return Result.fail("店铺id不能为空");
         }
 
-        // 1. 先更新数据库（先写，保证数据一致性）
+        // 1. 先更新数据库
         boolean updated = updateById(shop);
         if (!updated) {
             return Result.fail("更新失败");
         }
 
-        // 2. 删除缓存（下次查询时重建，拿到的就是最新数据）
+        // 2. 删除缓存 + 删旧 GEO 坐标
         try {
             stringRedisTemplate.delete(CACHE_SHOP_KEY + id);
-            logger.info("[缓存] 删除成功 shopId={}（下次查询时重建）", id);
+            // 如果坐标变了，删旧 GEO 坐标（下次缓存预热时会重新 GEOADD 新坐标）
+            if (shop.getX() != null && shop.getY() != null) {
+                stringRedisTemplate.opsForGeo()
+                        .remove(SHOP_GEO_KEY + shop.getTypeId(), shop.getId().toString());
+            }
+            logger.info("[缓存] 删除成功 shopId={}", id);
         } catch (Exception e) {
-            // 删缓存失败不影响业务（缓存过期后自动更新为旧数据的风险，可接受）
-            logger.error("[缓存] 删除失败 shopId={}（缓存将保持旧数据直到逻辑过期）", id, e);
+            logger.error("[缓存] 删除失败 shopId={}", id, e);
         }
 
         return Result.ok();
     }
+
+    @Override
+/**
+ * 按地理位置搜索附近商铺
+ * @param typeId  商铺类型（美食=1，奶茶=2...）
+ * @param x       用户当前经度
+ * @param y       用户当前纬度
+ * @param radius  搜索半径（km），默认 5
+ */
+    public Result queryShopByGeo(Long typeId, Double x, Double y, Integer radius) {
+        String geoKey = SHOP_GEO_KEY + typeId;
+
+        // 1. GEOSEARCH shop:geo:1 FROMLONLAT 120.15 30.31 BYRADIUS 5 km WITHDIST
+        GeoResults<RedisGeoCommands.GeoLocation<String>> results;
+        try {
+            results = stringRedisTemplate.opsForGeo()
+                    .radius(geoKey,
+                            new Circle(new Point(x, y), new Distance(radius, Metrics.KILOMETERS)),
+                            RedisGeoCommands.GeoRadiusCommandArgs
+                                    .newGeoRadiusArgs()
+                                    .includeDistance()     // 返回距离
+                                    .sortAscending());      // 按距离排序
+        } catch (Exception e) {
+            logger.error("[GEO] 搜索失败 typeId={}", typeId, e);
+            return Result.ok(Collections.emptyList());
+        }
+
+        // 2. 没有结果
+        if (results == null || results.getContent().isEmpty()) {
+            return Result.ok(Collections.emptyList());
+        }
+
+        // 3. 提取 shopId 列表，保持 GEO 返回顺序
+        List<Long> shopIds = new ArrayList<>();
+        Map<Long, Double> distanceMap = new HashMap<>();  // shopId → 距离
+        for (GeoResult<RedisGeoCommands.GeoLocation<String>> r : results.getContent()) {
+            Long shopId = Long.valueOf(r.getContent().getName());
+            shopIds.add(shopId);
+            distanceMap.put(shopId, r.getDistance().getValue());
+        }
+
+        // 4. 批量查 MySQL
+        List<Shop> shops = listByIds(shopIds);
+        // 填入距离字段
+        shops.forEach(shop -> {
+            Double dist = distanceMap.get(shop.getId());
+            shop.setDistance(dist != null ? dist : 0.0);
+        });
+        // ★ 按距离排序（listByIds 不保证顺序）
+        shops.sort((a, b) -> Double.compare(a.getDistance(), b.getDistance()));
+
+        return Result.ok(shops);
+    }
+
 
 
     // ════════════════════════════════════════════════════════════════
@@ -256,6 +317,12 @@ public class ShopServiceImpl extends ServiceImpl<ShopMapper, Shop> implements IS
                 JSONUtil.toJsonStr(redisData),
                 CACHE_SHOP_PHYSICAL_TTL, TimeUnit.HOURS   // 物理兜底 24h
         );
+        if(shop.getX() != null && shop.getY() != null) {
+            stringRedisTemplate.opsForGeo()
+                    .add(SHOP_GEO_KEY + shop.getTypeId(),
+                            new Point(shop.getX(),shop.getY()),
+                            shop.getId().toString());
+        }
     }
 
     /** 缓存空值（防穿透） */
