@@ -1,0 +1,37 @@
+server:
+  port: 8081
+spring:
+  application:
+    name: hmdp
+  datasource:
+    driver-class-name: com.mysql.jdbc.Driver
+    url: jdbc:mysql://127.0.0.1:3306/hmdp?useSSL=false&serverTimezone=UTC
+    username: root
+    password: 123456
+  redis:
+    host: 192.168.88.161
+    port: 6379
+    password: 123456
+    timeout: 3000ms               # 命令超时（避免线程无限阻塞）
+    lettuce:
+      pool:
+        max-active: 20            # 最大活跃连接（生产建议 >= 线程池大小）
+        max-idle: 10              # 最大空闲连接
+        min-idle: 5               # 最小空闲连接（预热，避免冷启动延迟）
+        max-wait: 3000ms          # 等待连接超时
+        time-between-eviction-runs: 30s  # 空闲连接回收间隔
+      shutdown-timeout: 5000ms    # 优雅关闭等待时间
+# ─────────────────────────────────────────────────────────────
+# Redis 服务端配置（需在 redis.conf 中设置，这里仅作备忘）
+# ─────────────────────────────────────────────────────────────
+# maxmemory 512mb                # 内存上限
+# maxmemory-policy allkeys-lru   # 满时淘汰策略：LRU 踢最少用 key
+# save 900 1                     # RDB 快照：900s 内至少 1 次变更
+# appendonly yes                 # AOF 持久化：每条写命令落盘
+  jackson:
+    default-property-inclusion: non_null # JSON处理时忽略非空字段
+mybatis-plus:
+  type-aliases-package: com.hmdp.entity # 别名扫描包
+logging:
+  level:
+    com.hmdp: debug
