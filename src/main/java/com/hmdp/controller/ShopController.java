@@ -98,4 +98,19 @@ public class ShopController {
         // 返回数据
         return Result.ok(page.getRecords());
     }
+    /**
+     * 搜索附近的商铺-
+     * @param typeId 商铺类型
+     * @param x      当前经度
+     * @param y      当前纬度
+     * @param radius 搜索半径（km），默认 5
+     */
+    @GetMapping("/geo/{typeId}")
+    public Result queryShopByGeo(@PathVariable Long typeId,
+                                 @RequestParam Double x,
+                                 @RequestParam Double y,
+                                 @RequestParam(defaultValue = "5") Integer radius) {
+        return shopService.queryShopByGeo(typeId, x, y, radius);
+    }
+
 }
