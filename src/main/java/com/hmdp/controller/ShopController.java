@@ -99,7 +99,7 @@ public class ShopController {
         return Result.ok(page.getRecords());
     }
     /**
-     * 搜索附近的商铺
+     * 搜索附近的商铺-
      * @param typeId 商铺类型
      * @param x      当前经度
      * @param y      当前纬度
